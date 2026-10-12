@@ -8,7 +8,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -16,6 +15,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
@@ -33,12 +33,13 @@ import org.mockito.Mockito;
 
 import com.ecat.core.Integration.IntegrationBase;
 import com.ecat.core.Integration.IntegrationLoadOption;
+import com.ecat.core.Integration.IntegrationManager;
 import com.ecat.integration.EcatDbMigration.DbMigrationException;
 import com.ecat.integration.EcatDbMigration.DbMigrationFacade;
 
 /**
  * 迁移接线单测,两层覆盖:
- * 一、onStart 级(守卫真实走,不桩化 getSpringBean)——RuoyiJarApp(外部进程面)以
+ * 一、onStart 级(守卫真实走,不桩化 getSpringBean)——RuoyiJarApp(嵌读宿主)以
  * mockConstruction 替身,锁死迁移期反射桥守卫真实放行、迁移先于叶子类加载器注册、
  * 桥就绪但容器缺 DataSource Bean 时显式拒绝;
  * 二、包私有直调级——自身域执行点 runRuoyiSysMigration(入口②单调用形态,两态已内聚
@@ -65,6 +66,25 @@ public class RuoyiSysMigrationTest {
         setPrivateField(integration, "isRuoyiStarted", true);
         setPrivateField(integration, "ruoyiJarApp", app);
         return app;
+    }
+
+    @Test
+    public void onInitDoesNotReadPerIntegrationYml() {
+        EcatCoreRuoyiIntegration integration = new EcatCoreRuoyiIntegration();
+        IntegrationManager manager = mock(IntegrationManager.class);
+        AdminLocation location = AdminLocation.nestedEntry(
+                "/fake/bridge.jar", "payload/ruoyi-admin-4.0.0.jar");
+        setPrivateField(integration, "integrationManager", manager);
+
+        try (MockedStatic<RuoyiAdminResolver> resolver = Mockito.mockStatic(RuoyiAdminResolver.class)) {
+            resolver.when(() -> RuoyiAdminResolver.readBridgeVersion(integration.getClass()))
+                    .thenReturn("4.0.0");
+            resolver.when(() -> RuoyiAdminResolver.resolve(integration.getClass(), "4.0.0"))
+                    .thenReturn(location);
+            integration.onInit();
+        }
+
+        verifyNoInteractions(manager);
     }
 
     /** 反射注入私有字段(含父类声明字段,如 loadOption):测试缝,非生产语义。 */
@@ -107,14 +127,14 @@ public class RuoyiSysMigrationTest {
         DataSource ds = mock(DataSource.class);
         URLClassLoader fakeChildClassLoader = mock(URLClassLoader.class);
         IntegrationLoadOption loadOption = mock(IntegrationLoadOption.class);
-        // T-1-10 起 onStart 条件源=定位结果(非配置路径原值);USER_FILE 形态下 start 调用形不变
-        setPrivateField(integration, "adminLocation", AdminLocation.userFile("/fake/ruoyi-admin.jar"));
+        // onStart 条件源=嵌读定位结果；唯一启动入口=startNested。
+        setPrivateField(integration, "adminLocation",
+                AdminLocation.nestedEntry("/fake/bridge.jar", "payload/ruoyi-admin-4.0.0.jar"));
         setPrivateField(integration, "loadOption", loadOption);
 
         try (MockedConstruction<RuoyiJarApp> bridge = Mockito.mockConstruction(RuoyiJarApp.class,
                 (app, context) -> {
-                    // start 第二参与生产同形传 null,匹配用 isNull(anyString 不匹配 null)
-                    when(app.start(anyString(), isNull(), any(String[].class)))
+                    when(app.startNested(anyString(), anyString(), any(String[].class)))
                             .thenReturn(fakeChildClassLoader);
                     when(app.getSpringBean(DataSource.class)).thenReturn(ds);
                 });
@@ -130,12 +150,13 @@ public class RuoyiSysMigrationTest {
         EcatCoreRuoyiIntegration integration = new EcatCoreRuoyiIntegration();
         URLClassLoader fakeChildClassLoader = mock(URLClassLoader.class);
         IntegrationLoadOption loadOption = mock(IntegrationLoadOption.class);
-        // T-1-10 起 onStart 条件源=定位结果(非配置路径原值);USER_FILE 形态下 start 调用形不变
-        setPrivateField(integration, "adminLocation", AdminLocation.userFile("/fake/ruoyi-admin.jar"));
+        // onStart 条件源=嵌读定位结果；唯一启动入口=startNested。
+        setPrivateField(integration, "adminLocation",
+                AdminLocation.nestedEntry("/fake/bridge.jar", "payload/ruoyi-admin-4.0.0.jar"));
         setPrivateField(integration, "loadOption", loadOption);
 
         try (MockedConstruction<RuoyiJarApp> bridge = Mockito.mockConstruction(RuoyiJarApp.class,
-                (app, context) -> when(app.start(anyString(), isNull(), any(String[].class)))
+                (app, context) -> when(app.startNested(anyString(), anyString(), any(String[].class)))
                         .thenReturn(fakeChildClassLoader));
                 MockedStatic<DbMigrationFacade> facade = Mockito.mockStatic(DbMigrationFacade.class)) {
             try {

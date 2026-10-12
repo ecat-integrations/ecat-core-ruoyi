@@ -24,34 +24,6 @@ public class RuoyiJarApp {
 
     private Class<?> mainClass;
 
-    public URLClassLoader start(String fatJarPath, String mainClassName, String[] args) throws Exception {
-        // 自动从 MANIFEST.MF 读取 Start-Class
-        if (mainClassName == null || mainClassName.isEmpty()) {
-            try (java.util.jar.JarFile jf = new java.util.jar.JarFile(fatJarPath)) {
-                java.util.jar.Manifest manifest = jf.getManifest();
-                if (manifest != null) {
-                    String startClass = manifest.getMainAttributes().getValue("Start-Class");
-                    if (startClass != null && !startClass.isEmpty()) {
-                        mainClassName = startClass;
-                    } else {
-                        throw new IllegalArgumentException("未在 MANIFEST.MF 中找到 Start-Class 属性");
-                    }
-                } else {
-                    throw new IllegalArgumentException("未找到 MANIFEST.MF");
-                }
-            }
-        }
-
-        try {
-            // 构造 fat jar Archive，注意资源释放
-            try (Archive archive = new JarFileArchive(new File(fatJarPath))) {
-                return launch(archive, mainClassName, args);
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("启动ruoyi-admin失败: " + e.getMessage(), e);
-        }
-    }
-
     /**
      * 嵌读形态入口(D2'):admin 不是独立文件,而是桥接自身包内的嵌入载荷条目。
      * 机制=现行 spring-boot-loader 嵌套加载「只换根不换法」:根 Archive 换成桥接包,
@@ -85,8 +57,7 @@ public class RuoyiJarApp {
     }
 
     /**
-     * 两入口公共尾:收集滤器→LaunchedURLClassLoader→setContextClassLoader→loadClass→main invoke。
-     * 与既有 start 的文件形态逻辑逐字同源(消除复制)。
+     * 嵌读启动尾:收集滤器→LaunchedURLClassLoader→setContextClassLoader→loadClass→main invoke。
      */
     private URLClassLoader launch(Archive adminArchive, String mainClassName, String[] args) throws Exception {
         // 收集所有嵌套 jar 和 classes 目录的 URL
@@ -110,7 +81,7 @@ public class RuoyiJarApp {
 
     public void loadJarAndVue(URLClassLoader targetClassLoader, IntegrationBase target) throws Exception {
         if (mainClass == null) {
-            throw new IllegalStateException("请先调用 start 方法启动应用");
+            throw new IllegalStateException("请先调用 startNested 方法启动应用");
         }
          // 3. 反射调用RuoYiApplication的checkSpringBean方法，检查Bean是否存在
         Method checkBeanMethod = mainClass.getMethod("checkSpringBean", String.class);
@@ -130,27 +101,6 @@ public class RuoyiJarApp {
             }
         } else {
             throw new RuntimeException("Spring容器中未找到名为ecatRuoyiAdapter的Bean");
-        }
-    }
-
-    public static void main(String[] args) throws Exception {
-        if (args.length < 2) {
-            System.out.println("用法: java TestRuoyiJarDependencies <fat-jar-path> <main-class> [args...]");
-            return;
-        }
-        String fatJarPath = args[0];
-        String mainClassName = args[1];
-        String[] appArgs = java.util.Arrays.copyOfRange(args, 2, args.length);
-        new RuoyiJarApp().start(fatJarPath, mainClassName, appArgs);
-
-        try {
-            // 可以根据需要调整等待时间，或实现更复杂的存活检测机制
-            while (true) {
-                Thread.sleep(30000); // 每30秒检查一次
-                // 这里可以添加应用存活检测逻辑
-            }
-        } catch (InterruptedException e) {
-            System.out.println("应用被中断，准备退出...");
         }
     }
 

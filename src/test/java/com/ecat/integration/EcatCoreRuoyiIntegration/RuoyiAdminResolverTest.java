@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.net.URLDecoder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -28,6 +27,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.ecat.core.Utils.ClassUrlTools;
+
 /**
  * 定位决策表单测族(设计 §7.2 T0~T7+T10+T11):全内存零 sleep 零 mock,
  * 夹具=测试内 JarOutputStream 造 jar。嵌套夹具载荷条目必须 STORED——
@@ -40,7 +41,6 @@ public class RuoyiAdminResolverTest {
             + "    public static void main(String[] args) {\n"
             + "    }\n"
             + "}\n";
-    private static final String POM_PROPS_ENTRY = "META-INF/maven/com.ecat/ruoyi-admin/pom.properties";
     private static final String PAYLOAD_ENTRY = "payload/ruoyi-admin-4.0.0-test.jar";
 
     @Rule
@@ -57,66 +57,13 @@ public class RuoyiAdminResolverTest {
         }
     }
 
-    /** T1:D1 用户路径=版本 X 的 jar,桥接版本 X → USER_FILE 该路径。 */
-    @Test
-    public void t1_userPath_matchingVersion_returnsUserFile() throws Exception {
-        Path adminJar = adminJarWithVersion("X");
-        AdminLocation loc = RuoyiAdminResolver.resolve(RuoyiAdminResolverTest.class,
-                adminJar.toString(), "X");
-        assertEquals(AdminLocation.Mode.USER_FILE, loc.getMode());
-        assertEquals(adminJar.toAbsolutePath().toString(), loc.getFilePath());
-    }
-
-    /** T2:D1 用户路径文件不存在 → ISE 含路径,不回退嵌读(负向)。 */
-    @Test
-    public void t2_userPath_notExists_throwsWithoutFallback() {
-        Path missing = tmp.getRoot().toPath().resolve("no-such-admin.jar");
-        try {
-            RuoyiAdminResolver.resolve(RuoyiAdminResolverTest.class, missing.toString(), "X");
-            fail("应抛 IllegalStateException");
-        } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains(missing.toString()));
-            assertTrue(e.getMessage().contains("不回退嵌读"));
-        }
-    }
-
-    /** T3:D1 用户路径=版本 Y 的 jar → ISE 含两版本+来源标签(串包门负向:门有牙)。 */
-    @Test
-    public void t3_userPath_versionMismatch_throws() throws Exception {
-        Path adminJar = adminJarWithVersion("Y");
-        try {
-            RuoyiAdminResolver.resolve(RuoyiAdminResolverTest.class, adminJar.toString(), "X");
-            fail("应抛 IllegalStateException");
-        } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("用户指定路径"));
-            assertTrue(e.getMessage().contains("X"));
-            assertTrue(e.getMessage().contains("Y"));
-        }
-    }
-
-    /** T4:D1 用户路径=无 pom.properties 的 jar → ISE 含「非标准构建产物」。 */
-    @Test
-    public void t4_userPath_missingPomProps_throws() throws Exception {
-        Path adminJar = tmp.newFile("bare-admin.jar").toPath();
-        try (JarOutputStream out = new JarOutputStream(new FileOutputStream(adminJar.toFile()))) {
-            putEntry(out, "Dummy.class", STUB_SOURCE.getBytes("UTF-8"), false);
-        }
-        try {
-            RuoyiAdminResolver.resolve(RuoyiAdminResolverTest.class, adminJar.toString(), "X");
-            fail("应抛 IllegalStateException");
-        } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("非标准构建产物"));
-        }
-    }
-
-    /** T5:D2' 未指定+桥接 jar 夹具含正确版本名载荷条目(file: 形态)→ NESTED_ENTRY+精确条目名。 */
+    /** T5:D2' 桥接 jar 夹具含正确版本名载荷条目(file: 形态)→ 嵌套定位+精确条目名。 */
     @Test
     public void t5_nestedLocation_fileCodeSource_returnsNestedEntry() throws Exception {
         Path fixture = bridgeFixture(PAYLOAD_ENTRY, tmp.getRoot().toPath());
         Class<?> stub = loadStubFromFileUrl(fixture);
         try {
-            AdminLocation loc = RuoyiAdminResolver.resolve(stub, null, "4.0.0-test");
-            assertEquals(AdminLocation.Mode.NESTED_ENTRY, loc.getMode());
+            AdminLocation loc = RuoyiAdminResolver.resolve(stub, "4.0.0-test");
             assertEquals(fixture.toAbsolutePath().toString(), loc.getBridgeJarPath());
             assertEquals(PAYLOAD_ENTRY, loc.getAdminEntryName());
         } finally {
@@ -133,13 +80,11 @@ public class RuoyiAdminResolverTest {
         URLClassLoader loader = new URLClassLoader(new URL[0], getClass().getClassLoader());
         java.lang.reflect.Method addURL = URLClassLoader.class.getDeclaredMethod("addURL", URL.class);
         addURL.setAccessible(true);
-        addURL.invoke(loader, new URL("jar:file:" + fixture.toAbsolutePath() + "!/"));
+        addURL.invoke(loader, ClassUrlTools.canonicalJarUrl(fixture.toFile()));
         Class<?> stub = loader.loadClass(STUB_NAME);
         try {
-            AdminLocation loc = RuoyiAdminResolver.resolve(stub, null, "4.0.0-test");
-            assertEquals(AdminLocation.Mode.NESTED_ENTRY, loc.getMode());
-            assertEquals(URLDecoder.decode(fixture.toAbsolutePath().toString(), "UTF-8"),
-                    loc.getBridgeJarPath());
+            AdminLocation loc = RuoyiAdminResolver.resolve(stub, "4.0.0-test");
+            assertEquals(fixture.toAbsolutePath().toString(), loc.getBridgeJarPath());
         } finally {
             loader.close();
         }
@@ -152,7 +97,7 @@ public class RuoyiAdminResolverTest {
         Path fixture = bridgeFixture("payload/ruoyi-admin-9.9.9.jar", tmp.getRoot().toPath());
         Class<?> stub = loadStubFromFileUrl(fixture);
         try {
-            RuoyiAdminResolver.resolve(stub, null, "4.0.0-test");
+            RuoyiAdminResolver.resolve(stub, "4.0.0-test");
             fail("应抛 IllegalStateException");
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage().contains("构建缺陷"));
@@ -160,14 +105,14 @@ public class RuoyiAdminResolverTest {
         }
     }
 
-    /** T7:D2' anchor 用 test-classes 目录类(非 jar 载体)+未指定路径 → ISE 提示配用户路径(负向)。 */
+    /** T7:D2' anchor 用 test-classes 目录类(非 jar 载体)→ ISE 提示改由 core 装 fat jar(负向)。 */
     @Test
     public void t7_directoryCodeSource_devMode_throwsWithHint() {
         try {
-            RuoyiAdminResolver.resolve(RuoyiAdminResolverTest.class, null, "X");
+            RuoyiAdminResolver.resolve(RuoyiAdminResolverTest.class, "X");
             fail("应抛 IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("ruoyi_admin_jar_path"));
+            assertTrue(e.getMessage().contains("integration-ecat-core-ruoyi fat jar"));
         }
     }
 
@@ -178,7 +123,7 @@ public class RuoyiAdminResolverTest {
         Map<String, String> before = snapshot(tmp.getRoot().toPath());
         Class<?> stub = loadStubFromFileUrl(fixture);
         try {
-            RuoyiAdminResolver.resolve(stub, null, "4.0.0-test");
+            RuoyiAdminResolver.resolve(stub, "4.0.0-test");
         } finally {
             closeLoader(stub);
         }
@@ -192,7 +137,7 @@ public class RuoyiAdminResolverTest {
         byte[] before = Files.readAllBytes(fixture);
         Class<?> stub = loadStubFromFileUrl(fixture);
         try {
-            RuoyiAdminResolver.resolve(stub, null, "4.0.0-test");
+            RuoyiAdminResolver.resolve(stub, "4.0.0-test");
         } finally {
             closeLoader(stub);
         }
@@ -200,17 +145,6 @@ public class RuoyiAdminResolverTest {
     }
 
     // ---------- 夹具与辅助 ----------
-
-    /** 版本 X/Y 的 admin 件(含 pom.properties+哑类条目)。 */
-    private Path adminJarWithVersion(String version) throws IOException {
-        Path jar = tmp.newFile("admin-" + version + ".jar").toPath();
-        try (JarOutputStream out = new JarOutputStream(new FileOutputStream(jar.toFile()))) {
-            putEntry(out, POM_PROPS_ENTRY,
-                    ("version=" + version + "\n").getBytes("UTF-8"), false);
-            putEntry(out, "Dummy.class", STUB_SOURCE.getBytes("UTF-8"), false);
-        }
-        return jar;
-    }
 
     /** 桥接 jar 夹具:替身类在根 + 载荷条目(STORED,载荷=一层迷你 jar 字节)。 */
     private Path bridgeFixture(String payloadEntryName, Path dir) throws IOException {

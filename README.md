@@ -16,7 +16,8 @@ dependencies:
   - artifactId: integration-ecat-core-ruoyi
 ```
 
-+ 增加配置文件：EcatCoreRuoyiIntegration.yml并确保jar路径正确
++ 无需 `EcatCoreRuoyiIntegration.yml` 配置文件：构建并安装本集成 fat jar 后，core 直接装载包内
++ `payload/ruoyi-admin-{version}.jar`，存量外部路径配置不会再参与启动
 
 ## 子集成如何接入数据库迁移(dbm)
 

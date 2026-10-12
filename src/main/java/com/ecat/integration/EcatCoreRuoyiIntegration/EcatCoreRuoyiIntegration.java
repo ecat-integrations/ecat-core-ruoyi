@@ -2,17 +2,12 @@ package com.ecat.integration.EcatCoreRuoyiIntegration;
 
 import java.net.URLClassLoader;
 import java.time.LocalDateTime;
-import java.util.Map;
 
 import javax.sql.DataSource;
 
 import com.ecat.core.Integration.IntegrationBase;
 import com.ecat.core.Log.ClassLoaderCoordinateFilter;
 import com.ecat.core.Upgrade.BackupHook;
-import com.ecat.core.Utils.DynamicConfig.ConfigDefinition;
-import com.ecat.core.Utils.DynamicConfig.ConfigItem;
-import com.ecat.core.Utils.DynamicConfig.ConfigItemBuilder;
-import com.ecat.core.Utils.DynamicConfig.StringLengthValidator;
 import com.ecat.integration.EcatDbMigration.DbMigrationFacade;
 
 /**
@@ -31,49 +26,15 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
     private boolean isRuoyiStarted = false;
     private RuoyiJarApp ruoyiJarApp;
     private AdminLocation adminLocation;
-    private Map<String, Object> integrationConfig;
-
-    // 配置检查相关
-    private ConfigDefinition settingsConfigDefinition;
-    private String ruoyiAdminJarPath;
-
-    // 校验settings配置定义
-    public ConfigDefinition getSettingsConfigDefinition() {
-        if (settingsConfigDefinition == null) {
-            settingsConfigDefinition = new ConfigDefinition();
-            StringLengthValidator stringValidator = new StringLengthValidator(1, 255);
-            ConfigItemBuilder builder = new ConfigItemBuilder()
-                    .add(new ConfigItem<>("ruoyi_admin_jar_path", String.class, false, null, stringValidator));
-            settingsConfigDefinition.define(builder);
-        }
-        return settingsConfigDefinition;
-    }
 
     @Override
     public void onInit() {
         log.info("EcatCoreRuoyiIntegration initializing...");
-        // 加载配置
-        settingsConfigDefinition = getSettingsConfigDefinition();
-        integrationConfig = integrationManager.loadConfig(this.getName());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> settings = (Map<String, Object>) integrationConfig.get("settings");
-        if (settings != null) {
-            boolean valid = settingsConfigDefinition.validateConfig(settings);
-            if (!valid) {
-                Map<ConfigItem<?>, String> invalidItems = settingsConfigDefinition.getInvalidConfigItems();
-                for (Map.Entry<ConfigItem<?>, String> entry : invalidItems.entrySet()) {
-                    log.error("EcatCoreRuoyiIntegration 配置项: {} 错误信息: {}", entry.getKey().getKey(), entry.getValue());
-                }
-            } else {
-                ruoyiAdminJarPath = (String) settings.get("ruoyi_admin_jar_path");
-            }
-        }
-
         // 定位挂 onInit=失败显形路径:异常沿 loadSingleIntegration 上抛记 failure,不被 onStart 既有 catch 吞。
-        // 路径未指定(null/校验拒绝/键缺失,三态语义统一=未指定)走自身包嵌入载荷嵌读定位(D2');
-        // 启动零网络零写盘。定位必须置于 settings 判空块之外——无配置实例的空机场景同样要定位。
+        // 唯一来源=自身包嵌入载荷嵌读定位(D2');启动零网络零写盘。
+        // 本集成不读取 .ecat-data/integrations/*.yml，存量配置文件对启动无影响。
         adminLocation = RuoyiAdminResolver.resolve(getClass(),
-                ruoyiAdminJarPath, RuoyiAdminResolver.readBridgeVersion(getClass()));
+                RuoyiAdminResolver.readBridgeVersion(getClass()));
         log.info("ruoyi-admin 定位完成: {}", adminLocation.describe());
     }
 
@@ -95,13 +56,9 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
 
             URLClassLoader childClassLoader = null;
             try {
-                // 按定位形态分路:USER_FILE=现行文件形态;NESTED_ENTRY=嵌读直启(包内条目,零落盘)。
-                if (adminLocation.getMode() == AdminLocation.Mode.USER_FILE) {
-                    childClassLoader = ruoyiJarApp.start(adminLocation.getFilePath(), null, new String[] {});
-                } else {
-                    childClassLoader = ruoyiJarApp.startNested(adminLocation.getBridgeJarPath(),
-                            adminLocation.getAdminEntryName(), new String[] {});
-                }
+                // 唯一启动形态:嵌读直启(包内条目,零落盘)。
+                childClassLoader = ruoyiJarApp.startNested(adminLocation.getBridgeJarPath(),
+                        adminLocation.getAdminEntryName(), new String[] {});
             } catch (Exception e) {
                 log.error("Failed to start RuoyiJarApp: {}", adminLocation.describe(), e);
             }
