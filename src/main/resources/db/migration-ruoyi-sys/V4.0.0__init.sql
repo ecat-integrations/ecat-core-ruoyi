@@ -1,14 +1,15 @@
--- ruoyi-sys 域 V4.0.0 全量基线（空库单轨建库；存量库经 baseline 接管后本脚本跳过）。
+-- ruoyi-sys 域 V4.0.0 pre-release 终态全量基线（空库单轨建库；存量库经 baseline 接管后本脚本跳过）。
 -- 来源拆分：ruoyi/sql/public_no_shard.sql 的 ruoyi-sys 段整段原文提取
 --   （gen_*/qrtz_*/sys_* 表 DDL + 系统种子 + 函数 find_in_set/substring_index + 视图 list_column/list_table）。
 --   不提取：DROP 前缀语句（全新建库无需 drop）；注释态对象（2026-03-20 停用的 INHERITS 周分区 trigger）；
 --   qrtz_* 运行时状态行（调度器实例注册/锁行/孤儿触发器，属运行时快照非系统种子，quartz 启动自建）。
---   sys_job 种子含 job_id 11~19 与 21~45 原文（导出时点实况）；其中 21~41 为旧 quartz 质控通道任务，
---   由 qcm 域 V4.0.1 存量清理脚本统一清除（桥仓时序保证 ruoyi-sys 域先于 qcm 域执行，删除后无再引入路径）。
+--   sys_job 种子保留 job_id 11~19 与人工核查 42~45；旧 quartz 质控通道 21~41 在终态基线直接剔除，
+--   新通道由 qcm 域 qcm_plan 18 条计划承载（不再采用“先种入后由 qcm 清理”的空库往返）。
 -- 来源拆分与逐表对账由十二域基线生成器产出,对账矩阵与差集记录随交付验收材料提供。
 -- 库：PG 主库 public schema。幂等性说明：纯 DDL+种子（无 IF NOT EXISTS），依赖 flyway 账本单次执行——
 --   已应用行/基线行挡住重放；绕过账本的人工重跑会报对象已存在，此为预期防呆。
--- 基准源指纹（sha256，提取日期 2026-10-04；源件随旧件清零删除，git 史可稽）：
+-- 来源指纹（sha256，提取日期 2026-10-04；源件随旧件清零删除，git 史可稽）。
+--   指纹表示来源件溯源，不表示本终态脚本与其逐字节相同；job21~41剔除是 pre-release 终态修正：
 --   00ebd13b0a4762ea8156ce8122ab9e49642429230c47ad3444124208b285ef5c  ecat-integrations/ruoyi/sql/public_no_shard.sql
 
 CREATE SEQUENCE "public"."gen_table_column_column_id_seq" 
@@ -958,6 +959,9 @@ COMMENT ON COLUMN "public"."sys_job"."update_time" IS '更新时间';
 COMMENT ON COLUMN "public"."sys_job"."remark" IS '备注信息';
 COMMENT ON TABLE "public"."sys_job" IS '定时任务调度表';
 
+-- 4.0 终态基线不种旧 QualityControl quartz 通道 job 21~41；新通道由 qcm 域 qcm_plan
+-- 18 条计划承载，避免“先种入再由 qcm 清理”的空库往返。
+
 INSERT INTO "public"."sys_job" (
     job_id, job_name, job_group, invoke_target, cron_expression, 
     misfire_policy, concurrent, status, create_by, create_time, 
@@ -972,27 +976,6 @@ INSERT INTO "public"."sys_job" (
 (17, '五分钟数据聚合', 'aggregationDataTask', 'aggregationDataTask.run(''minute'', '''', '''', false, 5, ''*'', ''*'')', '5 0/5 * * * ?', '3', '1', '0', 'admin', '2025-09-18 15:00:00', 'admin', '2025-10-25 15:00:54', NULL),
 (18, '小时数据聚合', 'aggregationDataTask', 'aggregationDataTask.run(''hour'', '''', '''', false, 60, ''*'', ''*'')', '10 0 * * * ?', '3', '1', '0', 'admin', '2025-10-17 15:00:00', 'admin', '2025-10-25 15:00:00', NULL),
 (19, '日数据聚合', 'aggregationDataTask', 'aggregationDataTask.run(''day'', '''', '''', false, 1440, ''*'', ''*'')', '20 0 0 * * ?', '3', '1', '0', 'admin', '2025-12-17 15:00:00', 'admin', '2025-12-20 15:00:00', NULL),
-(21, '零点检查-SO2', 'QualityControl', 'qualityControlTask.run(''SO2'',''zero_check'',''0'')', '0 0 3 * * ?', '1', '1', '1', 'admin', '2025-12-05 14:33:16', 'admin', '2025-12-05 14:33:16', NULL),
-(22, '零点核查-NO2', 'QualityControl', 'qualityControlTask.run(''NO2'',''zero_check'',''0'')', '0 0 6 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:55:14.844781', 'admin', '2025-12-05 10:57:11', NULL),
-(23, '零点核查-O3', 'QualityControl', 'qualityControlTask.run(''O3'',''zero_check'',''0'')', '0 0 4 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:46:13.236297', 'admin', '2025-12-05 10:57:39', NULL),
-(24, '零点核查-CO', 'QualityControl', 'qualityControlTask.run(''CO'',''zero_check'',''0'')', '0 0 5 * * ?', '1', '1', '1', 'admin', '2025-12-05 10:54:45.252143', 'admin', '2025-12-05 14:30:25', NULL),
-(25, '跨度核查-NO2', 'QualityControl', 'qualityControlTask.run(''NO2'',''span_check'',''0.4'')', '0 30 6 * * ?', '3', '1', '1', 'admin', '2025-12-03 17:10:59.987549', 'admin', '2025-12-05 11:20:24', NULL),
-(26, '跨度核查-CO', 'QualityControl', 'qualityControlTask.run(''CO'',''span_check'',''40'')', '0 30 5 * * ?', '3', '1', '1', 'admin', '2025-12-03 17:10:37.283367', 'admin', '2025-12-05 11:20:40', NULL),
-(27, '跨度核查-SO2', 'QualityControl', 'qualityControlTask.run(''SO2'',''span_check'',''0.4'')', '0 30 3 * * ?', '3', '1', '1', 'admin', '2025-12-03 17:09:48.549555', 'admin', '2025-12-05 11:20:51', NULL),
-(28, '跨度核查-O3', 'QualityControl', 'qualityControlTask.run(''O3'',''span_check'',''0.4'')', '0 30 4 * * ?', '3', '1', '1', 'admin', '2025-12-03 14:56:45.13104', 'admin', '2025-12-05 11:21:03', NULL),
-(29, '线性核查-SO2', 'QualityControl', 'qualityControlTask.run(''SO2'',''multi_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:55:52.856741', 'admin', '2025-12-05 10:56:29', NULL),
-(30, '线性核查-NO2', 'QualityControl', 'qualityControlTask.run(''NO2'',''multi_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:02:59', 'admin', '2025-12-05 11:02:59', NULL),
-(31, '线性核查-O3', 'QualityControl', 'qualityControlTask.run(''O3'',''multi_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:01:39', 'admin', '2025-12-05 11:01:39', NULL),
-(32, '线性核查-CO', 'QualityControl', 'qualityControlTask.run(''CO'',''multi_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:02:10', 'admin', '2025-12-05 11:02:10', NULL),
-(33, '精密度核查-NO2', 'QualityControl', 'qualityControlTask.run(''NO2'',''precision_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:42:07', 'admin', '2025-12-05 10:58:02', NULL),
-(34, '精密度核查-CO', 'QualityControl', 'qualityControlTask.run(''CO'',''precision_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:41:23', 'admin', '2025-12-05 10:58:11', NULL),
-(35, '精密度核查-O3', 'QualityControl', 'qualityControlTask.run(''O3'',''precision_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:40:52', 'admin', '2025-12-05 10:58:21', NULL),
-(36, '精密度核查-SO2', 'QualityControl', 'qualityControlTask.run(''SO2'',''precision_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 10:40:06', 'admin', '2025-12-05 10:58:30', NULL),
-(37, '准确度审核-SO2 ', 'QualityControl', 'qualityControlTask.run(''SO2'',''accuracy_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:11:51', 'admin', '2025-12-05 11:11:51', NULL),
-(38, '准确度审核-O3', 'QualityControl', 'qualityControlTask.run(''O3'',''accuracy_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:12:20', 'admin', '2025-12-05 11:12:20', NULL),
-(39, '准确度审核-CO', 'QualityControl', 'qualityControlTask.run(''CO'',''accuracy_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:12:55', 'admin', '2025-12-05 11:12:55', NULL),
-(40, '准确度审核-NO2', 'QualityControl', 'qualityControlTask.run(''NO2'',''accuracy_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:13:29', 'admin', '2025-12-05 11:13:29', NULL),
-(41, '转换效率检查-NOx', 'QualityControl', 'qualityControlTask.run(''NO2'',''conversion_check'',''1'')', '0 0 0 * * ?', '3', '1', '1', 'admin', '2025-12-05 11:16:27', 'admin', '2025-12-05 13:11:46', NULL),
 (42, '人工核查-NO2', 'ManualCheck', 'qualityControlCustomTask.run(''NO2'', ''180'', ''3'', ''20'', ''0.400'', ''跨度检查'')', '0 0 4 * * ?', '3', '1', '1', 'admin', '2025-11-26 11:53:00', 'admin', '2025-12-05 11:21:24', NULL),
 (43, '人工核查-CO', 'ManualCheck', 'qualityControlCustomTask.run(''CO'', ''180'', ''3'', ''20'', ''40.000'', ''跨度检查'')', '0 0 1 * * ?', '3', '1', '1', 'admin', '2025-11-26 11:40:45', 'admin', '2025-12-05 11:21:34', NULL),
 (44, '人工核查-O3', 'ManualCheck', 'qualityControlCustomTask.run(''O3'', ''180'', ''3'', ''20'', ''0.400'', ''跨度检查'')', '0 0 2 * * ?', '3', '1', '1', 'admin', '2025-11-25 16:37:44', 'admin', '2025-12-05 11:21:44', NULL),
