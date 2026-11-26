@@ -40,7 +40,7 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
 
     @Override
     public void onStart() {
-        log.info("EcatCoreRuoyiIntegration started");
+        log.info("EcatCoreRuoyiIntegration starting...");
 
         // 注册 ruoyi 及其依赖的包名前缀
         // 这样 ruoyi-admin.jar 内部的所有日志都会路由到 ruoyi 集成
@@ -50,38 +50,34 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
         ClassLoaderCoordinateFilter.registerPackagePrefix("org.mybatis", ruoyiCoordinate);
         ClassLoaderCoordinateFilter.registerPackagePrefix("com.alibaba.druid", ruoyiCoordinate);
 
-        if (adminLocation != null) {
+        // adminLocation 非 null 由 onInit 契约保证:RuoyiAdminResolver.resolve 定位失败即抛,
+        // onStart 只会在 onInit 成功后运行,不存在「location 缺失仍进启动」的形态。
 
-            ruoyiJarApp = new RuoyiJarApp();
+        ruoyiJarApp = new RuoyiJarApp();
 
-            URLClassLoader childClassLoader = null;
-            try {
-                // 唯一启动形态:嵌读直启(包内条目,零落盘)。
-                childClassLoader = ruoyiJarApp.startNested(adminLocation.getBridgeJarPath(),
-                        adminLocation.getAdminEntryName(), new String[] {});
-            } catch (Exception e) {
-                log.error("Failed to start RuoyiJarApp: {}", adminLocation.describe(), e);
-            }
-
-            if (childClassLoader == null) {
-                // start 失败为既有行为:仅记日志不上抛;此时 Spring 未起,DataSource 不存在,迁移无从执行。
-                // 叶子装载路径经 loadJarAndVue 的 IllegalStateException 显式失败——与改动前「落到方法尾」观感等价
-                return;
-            }
-
-            // 旗标先行:runRuoyiSysMigration 经 getSpringBean 反射桥取 DataSource,
-            // 守卫要求桥已就绪(isRuoyiStarted);类加载器注册仍后置——迁移成功才向叶子开放。
-            isRuoyiStarted = true;
-
-            // 执行点:ruoyi Spring 就绪后、叶子可装载前,ruoyi-sys 域按账本补齐库结构。
-            // 迁移成功才注册 childClassLoader;失败=异常沿 if 块直抛出 onStart,由启动期守卫包装为
-            // 「onStart 失败」触发 failure/enable 回滚——叶子装载根本不发生。
-            runRuoyiSysMigration();
-
-            this.loadOption.setChildClassLoader(childClassLoader);
-            log.info("Loading Ruoyi admin jar: {}", adminLocation.describe());
-
+        // 唯一启动形态:嵌读直启(包内条目,零落盘)。失败=包装后上抛(core 侧 guardedOnStart
+        // 判定 onStart 失败→状态面落失败态,产品启用路径可重试)。旧形态仅 log.error 后正常
+        // 返回=吞失败,core 误判加载成功,状态面谎报 RUNNING 且堵死启用自救(2026-11-26 devlane 实测缺陷)。
+        URLClassLoader childClassLoader;
+        try {
+            childClassLoader = ruoyiJarApp.startNested(adminLocation.getBridgeJarPath(),
+                    adminLocation.getAdminEntryName(), new String[] {});
+        } catch (Exception e) {
+            throw new IllegalStateException("ruoyi-admin 嵌入应用启动失败: " + adminLocation.describe(), e);
         }
+
+        // 旗标先行:runRuoyiSysMigration 经 getSpringBean 反射桥取 DataSource,
+        // 守卫要求桥已就绪(isRuoyiStarted);类加载器注册仍后置——迁移成功才向叶子开放。
+        isRuoyiStarted = true;
+
+        // 执行点:ruoyi Spring 就绪后、叶子可装载前,ruoyi-sys 域按账本补齐库结构。
+        // 迁移成功才注册 childClassLoader;失败=异常沿方法体直抛出 onStart,由启动期守卫包装为
+        // 「onStart 失败」触发 failure/enable 回滚——叶子装载根本不发生。
+        runRuoyiSysMigration();
+
+        this.loadOption.setChildClassLoader(childClassLoader);
+        log.info("EcatCoreRuoyiIntegration started: {}", adminLocation.describe());
+        log.info("Loading Ruoyi admin jar: {}", adminLocation.describe());
 
     }
 
