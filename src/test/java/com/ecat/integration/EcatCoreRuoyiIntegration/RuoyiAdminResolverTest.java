@@ -1,6 +1,7 @@
 package com.ecat.integration.EcatCoreRuoyiIntegration;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -142,6 +143,23 @@ public class RuoyiAdminResolverTest {
             closeLoader(stub);
         }
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(fixture)));
+    }
+
+    /** T12:resolve 出口空间契约钉——成功返回非 null 定位,失败分支即抛(T0/T6/T7)。
+     *  这是 EcatCoreRuoyiIntegration.onStart 删 adminLocation null 守卫的前提:
+     *  resolve 不存在「返回 null」分支,onStart 无需猜测性兜底。 */
+    @Test
+    public void t12_resolve_successNeverReturnsNull() throws Exception {
+        Path fixture = bridgeFixture(PAYLOAD_ENTRY, tmp.getRoot().toPath());
+        Class<?> stub = loadStubFromFileUrl(fixture);
+        try {
+            AdminLocation loc = RuoyiAdminResolver.resolve(stub, "4.0.0-test");
+            assertNotNull("resolve 成功必须返回非 null 定位(onStart 无 null 守卫的契约前提)", loc);
+            assertNotNull(loc.getBridgeJarPath());
+            assertNotNull(loc.getAdminEntryName());
+        } finally {
+            closeLoader(stub);
+        }
     }
 
     // ---------- 夹具与辅助 ----------
