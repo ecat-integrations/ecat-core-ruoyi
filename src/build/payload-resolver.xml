@@ -1,0 +1,71 @@
+<?xml version='1.0' encoding='utf-8'?>
+<project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.ecat.bridge</groupId>
+  <artifactId>payload-resolver</artifactId>
+  <version>1</version>
+  <packaging>pom</packaging>
+  <!-- 迷你解析工程(仅构建机制,不是产品件):桥接 pom 红线禁止 com.ecat:ruoyi 的 <dependency>
+       (ruoyi 类只能经运行期子类加载器出现一次,上桥接 classpath 即类分裂),传递闭包解析由
+       本工程代办——Maven 解析交给 Maven,禁手写 pom 遍历。maven-dependency-plugin copy 的
+       artifactItem 无 transitive 参数(3.6.1 实测配置解析即报错),闭包必须走真依赖图。
+       仅由桥接 pom 的 exec-maven-plugin 以 -Dpayload.version/-Dpayload.out 调起,永不进
+       bridge reactor、不落公仓。 -->
+  <!-- 把 com.ecat:ruoyi 的 pom 当 BOM 导入：dependencyManagement 不传递，消费者视角直接解析会把
+       ruoyi 各依赖按各自 pom 的原始版本混进来（实测 spring-boot 2.5.15 配 autoconfigure 2.7.9 → 缺
+       ImportCandidates 启动失败）。导入后 ruoyi 自己的仲裁（与其构建 fat jar 时 BOOT-INF/lib 一致）
+       原样作用到本次解析。 -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.ecat</groupId>
+        <artifactId>ruoyi</artifactId>
+        <version>${payload.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+
+  <dependencies>
+    <dependency>
+      <groupId>com.ecat</groupId>
+      <artifactId>ruoyi</artifactId>
+      <version>${payload.version}</version>
+      <!-- 宿主已提供 ecat-core(core 自身加载器),载荷不得再带一份:载荷加载器 parent-first,宿主
+           那份永远先命中,包内副本只会是死重;一旦换成子优先即是核心类型身份分裂。ruoyi 库对
+           ecat-core 声明为 compile 是消费方编译期语义,运行期由宿主供给,在此处按载荷口径排除。 -->
+      <exclusions>
+        <exclusion>
+          <groupId>com.ecat</groupId>
+          <artifactId>ecat-core</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <!-- runtime 面=compile+runtime(与旧 fat jar BOOT-INF/lib 闭包口径一致);
+               ruoyi 主库 jar(=运行期版本门标记 ruoyi-<ver>.jar)随依赖面一并平铺。 -->
+          <execution>
+            <id>flatten-payload</id>
+            <phase>generate-resources</phase>
+            <goals>
+              <goal>copy-dependencies</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${payload.out}</outputDirectory>
+              <includeScope>runtime</includeScope>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

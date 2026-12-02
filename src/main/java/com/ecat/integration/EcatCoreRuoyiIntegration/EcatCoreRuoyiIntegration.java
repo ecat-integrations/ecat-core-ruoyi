@@ -30,12 +30,13 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
     @Override
     public void onInit() {
         log.info("EcatCoreRuoyiIntegration initializing...");
-        // 定位挂 onInit=失败显形路径:异常沿 loadSingleIntegration 上抛记 failure,不被 onStart 既有 catch 吞。
-        // 唯一来源=自身包嵌入载荷嵌读定位(D2');启动零网络零写盘。
-        // 本集成不读取 .ecat-data/integrations/*.yml，存量配置文件对启动无影响。
+        // 版本门挂 onInit=失败显形路径:异常沿 loadSingleIntegration 上抛记 failure,不被 onStart 既有 catch 吞。
+        // 唯一来源=自身包载荷 zip 条目(条目名精确命中=版本门)+ 载荷命名空间结构门(payload/ 下禁 *.jar);
+        // 本步零网络、零写盘(解压在 onStart 由 RuoyiPayloadUnpacker 做)。本集成不读取
+        // .ecat-data/integrations/*.yml，存量配置文件对启动无影响。
         adminLocation = RuoyiAdminResolver.resolve(getClass(),
                 RuoyiAdminResolver.readBridgeVersion(getClass()));
-        log.info("ruoyi-admin 定位完成: {}", adminLocation.describe());
+        log.info("ruoyi 载荷定位完成: {}", adminLocation.describe());
     }
 
     @Override
@@ -43,7 +44,7 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
         log.info("EcatCoreRuoyiIntegration starting...");
 
         // 注册 ruoyi 及其依赖的包名前缀
-        // 这样 ruoyi-admin.jar 内部的所有日志都会路由到 ruoyi 集成
+        // 这样 ruoyi 载荷(库 jar+依赖 jar)内部的所有日志都会路由到 ruoyi 集成
         String ruoyiCoordinate = "com.ecat:integration-ecat-core-ruoyi";
         ClassLoaderCoordinateFilter.registerPackagePrefix("com.ruoyi", ruoyiCoordinate);
         ClassLoaderCoordinateFilter.registerPackagePrefix("org.springframework", ruoyiCoordinate);
@@ -55,15 +56,20 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
 
         ruoyiJarApp = new RuoyiJarApp();
 
-        // 唯一启动形态:嵌读直启(包内条目,零落盘)。失败=包装后上抛(core 侧 guardedOnStart
-        // 判定 onStart 失败→状态面落失败态,产品启用路径可重试)。旧形态仅 log.error 后正常
-        // 返回=吞失败,core 误判加载成功,状态面谎报 RUNNING 且堵死启用自救(2026-11-26 devlane 实测缺陷)。
-        URLClassLoader childClassLoader;
+        // 唯一启动形态:私有加载器启动。载荷 zip 解压到数据目录后建 parent=桥接自身加载器的
+        // URLClassLoader(parent-first:com.ecat.core.* 取宿主,ruoyi/Spring/MyBatis 只在此可见),
+        // 与旧 fat jar 子加载器拓扑一致。不能把载荷留在桥接自身加载器上:桥接是被依赖集成,
+        // 落在所有叶子共享的 ecat-dependent 层,宿主对包内 *.jar 的嵌套挂载会把 ruoyi 类/资源
+        // 泄漏给 core-api 等全部兄弟/叶子(实测 core-api 管理台被 ruoyi SPA 壳顶替)。
+        // 失败=包装后上抛(core 侧 guardedOnStart 判定 onStart 失败→状态面落失败态,产品启用路径可重试)。
+        URLClassLoader appClassLoader;
         try {
-            childClassLoader = ruoyiJarApp.startNested(adminLocation.getBridgeJarPath(),
-                    adminLocation.getAdminEntryName(), new String[] {});
+            appClassLoader = ruoyiJarApp.startUnpacked(getClass().getClassLoader(), adminLocation,
+                    new String[] {});
         } catch (Exception e) {
-            throw new IllegalStateException("ruoyi-admin 嵌入应用启动失败: " + adminLocation.describe(), e);
+            // 包装不拼 adminLocation(定位信息已在 cause 的校验消息里;onStart 失败包装不得
+            // 因自身 NPE 掩盖根因),细节全量由 cause 携带。
+            throw new IllegalStateException("ruoyi 嵌入应用启动失败", e);
         }
 
         // 旗标先行:runRuoyiSysMigration 经 getSpringBean 反射桥取 DataSource,
@@ -75,9 +81,11 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
         // 「onStart 失败」触发 failure/enable 回滚——叶子装载根本不发生。
         runRuoyiSysMigration();
 
-        this.loadOption.setChildClassLoader(childClassLoader);
+        // 私有加载器发布为 childClassLoader:env-* 叶子的类加载器以它为父
+        // (core IntegrationManager.findParentClassloader 取此值),ruoyi 类对所有叶子单点可见。
+        this.loadOption.setChildClassLoader(appClassLoader);
         log.info("EcatCoreRuoyiIntegration started: {}", adminLocation.describe());
-        log.info("Loading Ruoyi admin jar: {}", adminLocation.describe());
+        log.info("RuoYi app launched on private payload loader (zip 解压), childClassLoader 已发布");
 
     }
 

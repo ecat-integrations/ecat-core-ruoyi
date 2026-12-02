@@ -8,18 +8,15 @@
     <relativePath />
   </parent>
   <artifactId>integration-ecat-core-ruoyi</artifactId>
-  <version>4.0.0</version>
+  <version>4.1.0</version>
   <name>integration-ecat-core-ruoyi</name>
   <dependencies>
     <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-loader</artifactId>
-      <version>2.5.15</version>
-    </dependency>
-    <dependency>
       <groupId>com.ecat</groupId>
       <artifactId>ecat-core</artifactId>
-      <version>4.0.0</version>
+      <!-- 4.0.4 起 core 的集成加载器资源查找「自身 jar 优先」:载荷私有加载器用 core 的 EcatClassLoader,
+           ruoyi 应用的 static/index.html 才不会被共享层里别的集成同名资源顶替;与 ecat-config requires_core 同步 -->
+      <version>4.0.4</version>
       <scope>provided</scope>
     </dependency>
     <dependency>
@@ -66,10 +63,9 @@
           <archiverConfig>
             <compress>false</compress>
           </archiverConfig>
-          <!-- archive 块与 archiverConfig 双写 compress=false:Stored 是嵌读的功能性硬前提
-               (loader 嵌套 JarFile 靠随机访问读外层文件内偏移,Deflated 嵌套条目不可随机访问);
-               两通道取值恒 false,无论哪个后执行都不翻转。Implementation-Version=运行期
-               readBridgeVersion 的版本唯一材料。 -->
+          <!-- archive 块 Implementation-Version=运行期 readBridgeVersion 的版本唯一材料。
+               compress=false:载荷 zip 条目内的 jar 已是压缩件,外层再压只增体积不加收益;
+               且载荷以 STORED 条目单次流式解压到数据目录,免解压中途的二次解压 CPU。 -->
           <archive>
             <compress>false</compress>
             <manifestEntries>
@@ -86,32 +82,68 @@
           </execution>
         </executions>
       </plugin>
-      <!-- 构建期嵌入取件:按自身版本从公仓取 ruoyi-admin 单件进 target/payload(assembly
-           fileSet 进包内 /payload)。显式 artifactItems 枚举单件,禁用依赖树式取件——
-           admin 是 spring-boot fat jar,BOOT-INF/lib 自带全部依赖,树式解析=双倍包陷阱;
-           桥接 pom 禁止出现 ruoyi-admin 的 <dependency> 条目(运行载荷非编译依赖)。
-           公仓无同版本 admin=Maven 解析红构建失败(发车序:ruoyi 族先发、桥接后发)。 -->
+      <!-- 构建期组装载荷:桥接 pom 红线禁止 com.ecat:ruoyi 的 <dependency>(任何 scope)
+           ——ruoyi 类必须只经载荷私有加载器出现一次,上桥接编译/运行 classpath 即双份类。
+           载荷形态=单个 zip 条目 payload/ruoyi-app-<ver>.zip,而不是包内目录里平铺的 *.jar:
+           宿主(core LoadJarUtils)把集成 jar 内任何目录下的 *.jar 条目一律嵌套挂载,而桥接作为
+           「被依赖集成」落在所有叶子集成共享的 ecat-dependent 类加载器上——平铺 jar 会被整个
+           挂进这个共享层,ruoyi 的 static/index.html 与整套 Spring/MyBatis 类就以 parent-first
+           对 core-api 等所有兄弟/叶子可见(实测 core-api 管理台取到 ruoyi SPA 壳、资源 404)。
+           zip 条目不被 .jar 过滤器命中,宿主不挂;桥接启动时解压到数据目录建私有加载器
+           (parent=桥接自身加载器,语义与旧 fat jar 子加载器一致)。闭包解析交由迷你工程
+           src/build/payload-resolver.xml 代办(exec 嵌套 mvn,Maven 解析交给 Maven)——
+           dependency-plugin copy 的 artifactItem 无 transitive 参数(3.6.1 配置解析即报错),
+           闭包必须走真依赖图。ruoyi 主库 jar+runtime 传递闭包平铺进
+           target/payload/ruoyi-app-<ver>/,再由 antrun zip 成单文件进 target/classes/payload/。
+           增量(非 clean)构建不清 target:载荷残留旧版本时运行期以版本门 fail-closed 显形,
+           发版一律 clean install。公仓无同版本 ruoyi=嵌套解析红、构建失败
+           (发车序:ruoyi 先发、桥接后发)。 -->
       <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-dependency-plugin</artifactId>
-        <version>3.6.1</version>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.1.0</version>
         <executions>
           <execution>
-            <id>copy-embedded-payload</id>
+            <id>assemble-payload</id>
             <phase>prepare-package</phase>
             <goals>
-              <goal>copy</goal>
+              <goal>exec</goal>
             </goals>
             <configuration>
-              <artifactItems>
-                <artifactItem>
-                  <groupId>com.ecat</groupId>
-                  <artifactId>ruoyi-admin</artifactId>
-                  <version>${project.version}</version>
-                  <type>jar</type>
-                </artifactItem>
-              </artifactItems>
-              <outputDirectory>${project.build.directory}/payload</outputDirectory>
+              <executable>${maven.home}/bin/mvn</executable>
+              <arguments>
+                <argument>-B</argument>
+                <argument>-f</argument>
+                <argument>${project.basedir}/src/build/payload-resolver.xml</argument>
+                <argument>-Dpayload.version=${project.version}</argument>
+                <argument>-Dpayload.out=${project.build.directory}/payload/ruoyi-app-${project.version}</argument>
+                <argument>generate-resources</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- 载荷目录 → 单个 zip 条目(与 exec 同阶段、声明在后=后执行):进 target/classes/payload/
+           即随 assembly 的 outputDirectory fileSet 落到 jar 内 payload/ruoyi-app-<ver>.zip。
+           basedir 内路径原样(条目名=ruoyi-<ver>.jar 与 lib 内各 jar 的相对路径),
+           运行期 RuoyiPayloadUnpacker 按条目名解压。 -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>zip-payload</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <zip destfile="${project.build.outputDirectory}/payload/ruoyi-app-${project.version}.zip"
+                     basedir="${project.build.directory}/payload/ruoyi-app-${project.version}"
+                     compress="false" />
+              </target>
             </configuration>
           </execution>
         </executions>

@@ -1,51 +1,77 @@
 package com.ecat.integration.EcatCoreRuoyiIntegration;
 
 import java.io.IOException;
-import java.net.URL;
 import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Enumeration;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 import com.ecat.core.Utils.ClassUrlTools;
 
 /**
- * ruoyi-admin 定位唯一载体(D46 嵌读形态):自身 jar 嵌入载荷定位(嵌套形态,条目名精确命中=版本门)。
- * 结构性零网络(不持有/不引用任何下载客户端类型)零写盘(全程无文件写入调用)——
- * 启动期消费的都是已构建事实(嵌入载荷),两零由编译面证明,非纪律约束。
+ * ruoyi 载荷定位唯一载体(纯读侧):自身 jar 内标记条目精确命中(版本门)+ 载荷命名空间
+ * 结构门。不解压、零写盘——物理展开交给 RuoyiPayloadUnpacker 在启动期完成。
+ * 结构性零网络(不持有/不引用任何下载客户端类型)。
  * 工具类形态:全 static+私有构造器;所有异常=IllegalStateException,无吞、无 null 返回。
  */
 public final class RuoyiAdminResolver {
 
-    /** 嵌入载荷条目名(带版本,构建期 ${project.version} 生成;精确名命中即版本一致)。 */
-    static final String PAYLOAD_ENTRY_FORMAT = "payload/ruoyi-admin-%s.jar";
+    /** 载荷 zip 条目名格式(构建期 ${project.version} 生成,与桥接版本锁步)。 */
+    static final String PAYLOAD_ZIP_FORMAT = "payload/ruoyi-app-%s.zip";
+
+    /** 桥接 jar 内载荷命名空间:此目录下只允许存在载荷 zip 条目。 */
+    private static final String PAYLOAD_NAMESPACE = "payload/";
 
     private RuoyiAdminResolver() {
     }
 
     /**
-     * ruoyi-admin 定位唯一入口:自身 jar 嵌入载荷嵌读。版本门=条目名精确命中
-     * (构建期同 pom 绑定,不二次校验)。任何失败抛 IllegalStateException,fail-closed 无降级。
+     * ruoyi 载荷版本门唯一入口:自身 jar 内标记条目 {@code payload/ruoyi-app-<bridgeVersion>.zip}
+     * 精确命中才放行(桥接与 ruoyi 同版本锁步,查无此条目=构建缺陷显形,不降级不猜测)。
+     * 同时执行载荷命名空间结构门:payload/ 下出现任何 *.jar 条目即拒绝——宿主(core
+     * LoadJarUtils)把集成 jar 内任何目录下的 *.jar 条目一律嵌套挂载,而桥接作为被依赖集成
+     * 落在所有叶子集成共享的 ecat-dependent 类加载器上,平铺 jar 会把 ruoyi 的类与资源
+     * (含 static/index.html)以 parent-first 泄漏给 core-api 等全部兄弟/叶子集成。
      *
      * @param anchor        桥接类字面量(自身 jar 定位锚)
-     * @param bridgeVersion 桥接自身版本(readBridgeVersion 产物,一对一基准)
-     * @return AdminLocation 自身 jar 路径+载荷条目名
-     * @throws IllegalStateException 自身包无载荷条目/自身 jar 无法读取/开发态无载体
+     * @param bridgeVersion 桥接自身版本(readBridgeVersion 产物,与 ruoyi 版本锁步)
+     * @return AdminLocation 只含载荷 zip 条目名与版本
+     * @throws IllegalStateException 自身包无标记条目/载荷命名空间混入 jar 条目/自身 jar 无法读取/开发态无 jar 载体
      */
     public static AdminLocation resolve(Class<?> anchor, String bridgeVersion) {
         String selfJarPath = locateSelfJar(anchor);
-        String entryName = String.format(PAYLOAD_ENTRY_FORMAT, bridgeVersion);
+        String entry = String.format(PAYLOAD_ZIP_FORMAT, bridgeVersion);
         try (JarFile selfJar = new JarFile(selfJarPath)) {
-            JarEntry payload = selfJar.getJarEntry(entryName);
-            if (payload == null) {
-                throw new IllegalStateException("自身 jar 无嵌入载荷=构建缺陷:桥接包内查无条目 " + entryName
-                        + "(dependency-plugin copy/fileSet 两块缺失),jar=" + selfJarPath);
+            if (selfJar.getJarEntry(entry) == null) {
+                throw new IllegalStateException("自身 jar 无载荷 zip=构建缺陷:桥接包内查无标记条目 "
+                        + entry + "(payload-resolver/antrun zip-payload 组装缺失或版本未锁步),jar="
+                        + selfJarPath);
             }
+            assertPayloadNamespaceHasNoJars(selfJar, entry, selfJarPath);
         } catch (IOException e) {
-            throw new IllegalStateException("自身 jar 无法读取: " + selfJarPath, e);
+            throw new IllegalStateException("自身 jar 无法读取: jar=" + selfJarPath, e);
         }
-        return AdminLocation.nestedEntry(selfJarPath, entryName);
+        return AdminLocation.payload(entry, bridgeVersion);
+    }
+
+    /** payload/ 下只允许载荷 zip 本身:任何其他文件条目(尤其 *.jar)都意味着载荷以会被宿主挂载的形态进包。
+     *  目录条目(名以 / 结尾,零字节)不是文件,assembly 会为 payload/ 自带一条,放行。 */
+    private static void assertPayloadNamespaceHasNoJars(JarFile selfJar, String zipEntry, String selfJarPath) {
+        Enumeration<JarEntry> entries = selfJar.entries();
+        while (entries.hasMoreElements()) {
+            JarEntry entry = entries.nextElement();
+            String name = entry.getName();
+            if (entry.isDirectory() || !name.startsWith(PAYLOAD_NAMESPACE) || name.equals(zipEntry)) {
+                continue;
+            }
+            throw new IllegalStateException("桥接包内载荷命名空间混入非法条目 " + name
+                    + "(只允许 " + zipEntry + "):*.jar 条目会被宿主嵌套挂载进共享 ecat-dependent 层,"
+                    + "ruoyi 类/资源对所有兄弟与叶子集成可见(实测 core-api 管理台被 ruoyi SPA 壳顶替),jar="
+                    + selfJarPath);
+        }
     }
 
     /**
@@ -91,6 +117,6 @@ public final class RuoyiAdminResolver {
 
     private static IllegalStateException devModeException(Object location) {
         return new IllegalStateException("开发态无嵌入载荷可读(代码源=" + location
-                + "):请构建并安装 integration-ecat-core-ruoyi fat jar 后由 core 装载");
+                + "):请构建并安装 integration-ecat-core-ruoyi jar 后由 core 装载");
     }
 }

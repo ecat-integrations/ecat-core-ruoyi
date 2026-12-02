@@ -11,13 +11,8 @@
   <fileSets>
     <fileSet>
       <directory>${project.build.outputDirectory}</directory>
-      <outputDirectory>/</outputDirectory> <!-- 自身类直接放在 jar 根目录 -->
-    </fileSet>
-    <!-- 嵌入载荷(payload/ruoyi-admin-{v}.jar):lib/ 归 dependencySet 语义管辖,
-         payload/ 独立命名空间(打包载荷),语义分立避免两类「包内 jar」混淆 -->
-    <fileSet>
-      <directory>${project.build.directory}/payload</directory>
-      <outputDirectory>/payload/</outputDirectory>
+      <outputDirectory>/</outputDirectory> <!-- 自身类直接放在 jar 根目录;载荷单文件
+           payload/ruoyi-app-{v}.zip 也在 target/classes 下随此 fileSet 进包(antrun zip-payload 产出) -->
     </fileSet>
   </fileSets>
   

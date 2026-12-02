@@ -5,45 +5,38 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.lang.reflect.Field;
-import java.util.jar.JarEntry;
-import java.util.jar.JarOutputStream;
 
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
 /**
- * onStart 启动失败显形契约回归锁（2026-11-26 devlane 实测缺陷）：嵌入 admin 应用启动失败
+ * onStart 启动失败显形契约回归锁（2026-11-26 devlane 实测缺陷）：嵌入 ruoyi 应用启动失败
  * 不得被吞——旧形态 log.error 后正常返回，core 判定加载成功，状态面谎报 RUNNING，
  * 产品的启用接口以「集成不是停止状态，无法启用」堵死自救路径。
  *
- * <p>技法：桥接夹具 jar 内载荷条目 = 损坏字节（非 zip）——条目存在（onInit 的 resolve 能过），
- * 内容损坏（startNested 在嵌套 Archive 打开处真实失败）。零 mock 走真失败路径。
- * adminLocation 经同包反射注入：onInit 的 resolve 依赖类所载 jar 载体（生产=桥接 jar，
- * 单测 classes 目录形态无载体），与 RuoyiAdminResolver 定位三分支契约一致。
+ * <p>失败形态随私有加载器形态换口径：单测环境（测试 classpath 上没有载荷 zip 条目）就是
+ * startUnpacked 解压门的真实失败路径——零 mock 走真失败，失败必须在 onStart 边界显形为
+ * ISE 且不置就绪旗标。载荷定位按 onInit 契约先行就位（onStart 只在 onInit 成功后运行）。</p>
  */
 public class EcatCoreRuoyiOnStartFailureTest {
 
-    private static final String PAYLOAD_ENTRY = "payload/ruoyi-admin-9.9.9-test.jar";
+    private static final AdminLocation LOCATION = AdminLocation.payload("payload/ruoyi-app-4.0.0.zip", "4.0.0");
 
-    @Rule
-    public TemporaryFolder tmp = new TemporaryFolder();
-
-    /** onStart 对嵌套应用启动失败必须上抛（旧形态：log.error 后正常返回 = 吞失败）。 */
+    /** onStart 对嵌入应用启动失败必须上抛（旧形态：log.error 后正常返回 = 吞失败）。 */
     @Test
-    public void onStart_nestedLaunchFails_throwsNotSwallow() throws Exception {
-        EcatCoreRuoyiIntegration integration = integrationWithCorruptPayload();
+    public void onStart_payloadMissing_throwsNotSwallow() throws Exception {
+        EcatCoreRuoyiIntegration integration = new EcatCoreRuoyiIntegration();
+        setField(integration, "adminLocation", LOCATION);
 
         try {
             integration.onStart();
             fail("嵌入应用启动失败必须上抛，不得正常返回（吞失败 = core 误判加载成功）");
         } catch (IllegalStateException e) {
-            assertTrue("异常应携带载荷定位信息: " + e.getMessage(),
-                    e.getMessage().contains("ruoyi-admin 嵌入应用启动失败"));
-            assertNotNull("异常应保留原始 cause", e.getCause());
+            assertTrue("异常应携带启动失败语境: " + e.getMessage(),
+                    e.getMessage().contains("ruoyi 嵌入应用启动失败"));
+            assertNotNull("异常应保留原始 cause(解压门的真实失败原因)", e.getCause());
+            assertTrue("cause 应点名载荷条目缺失: " + e.getCause().getMessage(),
+                    e.getCause().getMessage().contains(LOCATION.getPayloadZipEntry()));
         }
         assertFalse("失败后不得置就绪旗标", readFlag(integration, "isRuoyiStarted"));
     }
@@ -51,7 +44,8 @@ public class EcatCoreRuoyiOnStartFailureTest {
     /** 失败后租户装载守卫仍在：isRuoyiStarted=false 时 loadJarAndVue 显式拒绝。 */
     @Test
     public void onStartFailure_tenantLoadGuardStillRejects() throws Exception {
-        EcatCoreRuoyiIntegration integration = integrationWithCorruptPayload();
+        EcatCoreRuoyiIntegration integration = new EcatCoreRuoyiIntegration();
+        setField(integration, "adminLocation", LOCATION);
         try {
             integration.onStart();
             fail("嵌入应用启动失败必须上抛（形态已由上一用例锁定）");
@@ -65,26 +59,6 @@ public class EcatCoreRuoyiOnStartFailureTest {
             assertTrue("守卫消息应可见: " + e.getMessage(),
                     e.getMessage().contains("not started yet"));
         }
-    }
-
-    // ==================== 夹具 ====================
-
-    /**
-     * 构造 onInit 已通过形态的集成：桥接夹具 jar 载荷条目 = 损坏字节。
-     * entry 存在 = resolve 定位门能过；内容坏 = startNested 启动失败。
-     */
-    private EcatCoreRuoyiIntegration integrationWithCorruptPayload() throws Exception {
-        File bridgeJar = tmp.newFile("bridge-fixture.jar");
-        try (JarOutputStream out = new JarOutputStream(new FileOutputStream(bridgeJar))) {
-            out.putNextEntry(new JarEntry(PAYLOAD_ENTRY));
-            out.write("this is not a jar".getBytes("UTF-8"));
-            out.closeEntry();
-        }
-
-        EcatCoreRuoyiIntegration integration = new EcatCoreRuoyiIntegration();
-        setField(integration, "adminLocation",
-                AdminLocation.nestedEntry(bridgeJar.getAbsolutePath(), PAYLOAD_ENTRY));
-        return integration;
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
