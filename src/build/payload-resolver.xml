@@ -44,6 +44,41 @@
       </exclusions>
     </dependency>
   </dependencies>
+  <!-- 本工程无 parent,拿不到 ecat-project <repositories>:不自带就只会去 central(或其镜像)找
+       com.ecat:ruoyi 而报 absent——共享 m2/cell 里 ruoyi 是本地 install 所以从不显形,靠公仓取包的
+       干净机器必红(Windows 开发机实证)。三个仓库与 ecat-project 同 id、同 url、同顺序:顺序即探测次序,
+       第三方件先打 central;只声明 ecat-public 则它排在 central 前,每个件都先到 ECAT 公仓白探一轮 404
+       (全新空仓实测 246 次空探)。id 一致则同一本地仓缓存可互认。不引 ecat-project 当 parent:其
+       dependencyManagement 会改写载荷闭包的版本仲裁,破坏与旧 fat jar BOOT-INF/lib 的一致性。 -->
+  <repositories>
+    <repository>
+      <id>central</id>
+      <name>Maven Central Repository</name>
+      <url>https://repo.maven.apache.org/maven2</url>
+      <releases>
+        <enabled>true</enabled>
+      </releases>
+      <snapshots>
+        <enabled>false</enabled>
+      </snapshots>
+    </repository>
+    <repository>
+      <id>aliyun-public</id>
+      <name>aliyun nexus</name>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <releases>
+        <enabled>true</enabled>
+      </releases>
+    </repository>
+    <repository>
+      <id>ecat-public</id>
+      <name>ECAT Repository</name>
+      <url>https://mvn.ecat.bellyking.top/repository/public/</url>
+      <releases>
+        <enabled>true</enabled>
+      </releases>
+    </repository>
+  </repositories>
   <build>
     <plugins>
       <plugin>
