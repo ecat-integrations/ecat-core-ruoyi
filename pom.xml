@@ -8,7 +8,7 @@
     <relativePath />
   </parent>
   <artifactId>integration-ecat-core-ruoyi</artifactId>
-  <version>4.1.0</version>
+  <version>4.1.1</version>
   <name>integration-ecat-core-ruoyi</name>
   <properties>
     <!-- 嵌套调起 payload-resolver 所用的 mvn 可执行文件(取 ${maven.home} 下与当前构建同一份 Maven,
