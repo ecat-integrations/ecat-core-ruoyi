@@ -35,7 +35,7 @@ public class EcatCoreRuoyiIntegration extends IntegrationBase implements BackupH
         // 本步零网络、零写盘(解压在 onStart 由 RuoyiPayloadUnpacker 做)。本集成不读取
         // .ecat-data/integrations/*.yml，存量配置文件对启动无影响。
         adminLocation = RuoyiAdminResolver.resolve(getClass(),
-                RuoyiAdminResolver.readBridgeVersion(getClass()));
+                RuoyiAdminResolver.readPayloadVersion(getClass()));
         log.info("ruoyi 载荷定位完成: {}", adminLocation.describe());
     }
 

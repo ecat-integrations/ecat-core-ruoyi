@@ -12,7 +12,9 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -42,6 +44,14 @@ public class RuoyiAdminResolverTest {
     private static final String VERSION = "4.1.0-test";
     /** 版本门标记条目:精确命中才放行 */
     private static final String ZIP_ENTRY = "payload/ruoyi-app-" + VERSION + ".zip";
+    /** 带包名的替身(版本读取口测试专用):Package 只对具名包定义,默认包的类 getPackage() 为 null;
+     *  生产锚类在具名包内,夹具须同构。 */
+    private static final String PACKAGED_STUB_NAME = "com.ecat.bridge.fixture.PackagedAnchorStub";
+    private static final String PACKAGED_STUB_SOURCE = "package com.ecat.bridge.fixture;\n"
+            + "public class PackagedAnchorStub {\n"
+            + "    public static void main(String[] args) {\n"
+            + "    }\n"
+            + "}\n";
 
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
@@ -56,7 +66,7 @@ public class RuoyiAdminResolverTest {
 
             assertNotNull("resolve 成功必须返回非 null 定位(onStart 无 null 守卫的契约前提)", loc);
             assertEquals(ZIP_ENTRY, loc.getPayloadZipEntry());
-            assertEquals(VERSION, loc.getVersion());
+            assertEquals(VERSION, loc.getRuoyiVersion());
             assertEquals("ruoyi-app-" + VERSION, loc.unpackDirName());
             assertEquals("ruoyi-" + VERSION + ".jar", loc.markerJarName());
             assertNotNull(loc.describe());
@@ -79,7 +89,7 @@ public class RuoyiAdminResolverTest {
         try {
             AdminLocation loc = RuoyiAdminResolver.resolve(stub, VERSION);
             assertEquals(ZIP_ENTRY, loc.getPayloadZipEntry());
-            assertEquals(VERSION, loc.getVersion());
+            assertEquals(VERSION, loc.getRuoyiVersion());
         } finally {
             loader.close();
         }
@@ -155,14 +165,41 @@ public class RuoyiAdminResolverTest {
         }
     }
 
-    /** 版本读取口契约:无 manifest Implementation-Version 的类 → ISE。 */
+    /** 版本读取口契约:无 manifest Specification-Version 的类 → ISE。 */
     @Test
-    public void readBridgeVersion_missingManifestVersion_throws() {
+    public void readPayloadVersion_missingManifestVersion_throws() {
         try {
-            RuoyiAdminResolver.readBridgeVersion(RuoyiAdminResolverTest.class);
+            RuoyiAdminResolver.readPayloadVersion(RuoyiAdminResolverTest.class);
             fail("应抛 IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("Implementation-Version"));
+            assertTrue(e.getMessage().contains("Specification-Version"));
+        }
+    }
+
+    /** 解耦契约:载荷版本取自 manifest Specification-Version,与 Implementation-Version(桥接自身版本)无关——
+     *  两者不同时仍取 ruoyi 版本,标记条目/标记 jar 名随之。走真实 Package 机制(URLClassLoader 按夹具 jar 的
+     *  manifest 定义 Package),不读 MANIFEST.MF 资源(资源查找可能被 parent-first 带到别的 manifest 上)。 */
+    @Test
+    public void readPayloadVersion_readsSpecificationVersionNotImplementationVersion() throws Exception {
+        Path dir = tmp.newFolder("decoupled-" + System.nanoTime()).toPath();
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.SPECIFICATION_TITLE, "ruoyi");
+        manifest.getMainAttributes().put(Attributes.Name.SPECIFICATION_VERSION, VERSION);
+        manifest.getMainAttributes().put(Attributes.Name.IMPLEMENTATION_VERSION, "9.9.9-bridge");
+        Path fixture = bridgeFixtureWithManifest(dir, manifest, PACKAGED_STUB_NAME, PACKAGED_STUB_SOURCE,
+                new String[] { ZIP_ENTRY }, new byte[][] { payloadZipBytes(VERSION) });
+        Class<?> stub = loadStubFromJar(fixture, PACKAGED_STUB_NAME);
+        try {
+            assertEquals("前置:桥接自身版本确实与载荷版本不同", "9.9.9-bridge",
+                    stub.getPackage().getImplementationVersion());
+            String ruoyiVersion = RuoyiAdminResolver.readPayloadVersion(stub);
+            assertEquals("载荷版本须取 Specification-Version", VERSION, ruoyiVersion);
+            AdminLocation loc = RuoyiAdminResolver.resolve(stub, ruoyiVersion);
+            assertEquals(ZIP_ENTRY, loc.getPayloadZipEntry());
+            assertEquals("ruoyi-" + VERSION + ".jar", loc.markerJarName());
+        } finally {
+            closeLoader(stub);
         }
     }
 
@@ -183,10 +220,18 @@ public class RuoyiAdminResolverTest {
 
     /** 桥接 jar 夹具(任意条目集):首条目之外的 payload/ 条目按 STORED 写(镜像生产 jar 对载荷的存法)。 */
     private Path bridgeFixtureWithEntries(Path dir, String[] names, byte[][] bytesList) throws IOException {
-        byte[] stubBytes = compileStub(STUB_NAME, STUB_SOURCE, dir);
+        return bridgeFixtureWithManifest(dir, null, STUB_NAME, STUB_SOURCE, names, bytesList);
+    }
+
+    /** 桥接 jar 夹具(可选自定义 manifest:镜像生产 assembly 注入的版本属性;替身类名/源码可换)。 */
+    private Path bridgeFixtureWithManifest(Path dir, Manifest manifest, String stubName, String stubSource,
+            String[] names, byte[][] bytesList) throws IOException {
+        byte[] stubBytes = compileStub(stubName, stubSource, dir);
         Path fixture = dir.resolve("bridge-fixture.jar");
-        try (JarOutputStream out = new JarOutputStream(new FileOutputStream(fixture.toFile()))) {
-            putEntry(out, STUB_NAME + ".class", stubBytes, false);
+        try (JarOutputStream out = manifest == null
+                ? new JarOutputStream(new FileOutputStream(fixture.toFile()))
+                : new JarOutputStream(new FileOutputStream(fixture.toFile()), manifest)) {
+            putEntry(out, stubName.replace('.', '/') + ".class", stubBytes, false);
             for (int i = 0; i < names.length; i++) {
                 putEntry(out, names[i], bytesList[i], names[i].startsWith("payload/"));
             }
@@ -212,9 +257,13 @@ public class RuoyiAdminResolverTest {
 
     /** 替身类经 file: URL 加载器从夹具装出(父加载器无此类,不产生双亲委派污染)。 */
     private Class<?> loadStubFromFileUrl(Path fixture) throws Exception {
+        return loadStubFromJar(fixture, STUB_NAME);
+    }
+
+    private Class<?> loadStubFromJar(Path fixture, String className) throws Exception {
         URLClassLoader loader = new URLClassLoader(
                 new URL[] { fixture.toUri().toURL() }, getClass().getClassLoader());
-        return loader.loadClass(STUB_NAME);
+        return loader.loadClass(className);
     }
 
     private void closeLoader(Class<?> loaded) throws Exception {

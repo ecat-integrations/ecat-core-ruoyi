@@ -76,7 +76,7 @@ public class RuoyiSysMigrationTest {
         setPrivateField(integration, "integrationManager", manager);
 
         try (MockedStatic<RuoyiAdminResolver> resolver = Mockito.mockStatic(RuoyiAdminResolver.class)) {
-            resolver.when(() -> RuoyiAdminResolver.readBridgeVersion(integration.getClass()))
+            resolver.when(() -> RuoyiAdminResolver.readPayloadVersion(integration.getClass()))
                     .thenReturn("4.0.0");
             resolver.when(() -> RuoyiAdminResolver.resolve(any(), anyString()))
                     .thenReturn(location);

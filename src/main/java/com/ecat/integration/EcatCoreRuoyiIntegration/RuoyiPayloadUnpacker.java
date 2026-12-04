@@ -64,7 +64,7 @@ final class RuoyiPayloadUnpacker {
         try (InputStream in = bridgeLoader.getResourceAsStream(location.getPayloadZipEntry())) {
             if (in == null) {
                 throw new IllegalStateException("桥接自身加载器上无载荷条目 "
-                        + location.getPayloadZipEntry() + "(载荷缺失或条目名与版本未锁步),loader="
+                        + location.getPayloadZipEntry() + "(载荷缺失或条目名与 manifest 记录的 ruoyi 版本不一致),loader="
                         + bridgeLoader);
             }
             Files.createDirectories(root);

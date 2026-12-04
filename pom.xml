@@ -16,6 +16,9 @@
          CreateProcess 跑不了无扩展名的脚本(error=193 不是有效的 Win32 应用程序),故 Windows
          由文末 windows profile 覆盖成 mvn.cmd;mvnd 内嵌 Maven 的 bin/ 同样成对,两种来源都成立。 -->
     <payload.mvn>${maven.home}/bin/mvn</payload.mvn>
+    <!-- 载荷内 ruoyi 的版本(解析坐标、载荷目录/zip 名、manifest Specification-Version 的唯一来源),
+         与桥接自身版本解耦:桥接自身修复只抬 project.version,换 ruoyi 才抬它;抬它之前须先发该版本 ruoyi。 -->
+    <ruoyi.version>4.1.0</ruoyi.version>
   </properties>
   <dependencies>
     <dependency>
@@ -70,12 +73,14 @@
           <archiverConfig>
             <compress>false</compress>
           </archiverConfig>
-          <!-- archive 块 Implementation-Version=运行期 readBridgeVersion 的版本唯一材料。
+          <!-- archive 块:Implementation-Version=桥接自身版本;Specification-Version=载荷内 ruoyi 版本,
+               运行期 readPayloadVersion 的唯一材料(两者解耦,缘由见 properties 内 ruoyi.version)。
                compress=false:载荷 zip 条目内的 jar 已是压缩件,外层再压只增体积不加收益;
                且载荷以 STORED 条目单次流式解压到数据目录,免解压中途的二次解压 CPU。 -->
           <archive>
             <compress>false</compress>
             <manifestEntries>
+              <Specification-Version>${ruoyi.version}</Specification-Version>
               <Implementation-Version>${project.version}</Implementation-Version>
             </manifestEntries>
           </archive>
@@ -101,10 +106,10 @@
            src/build/payload-resolver.xml 代办(exec 嵌套 mvn,Maven 解析交给 Maven)——
            dependency-plugin copy 的 artifactItem 无 transitive 参数(3.6.1 配置解析即报错),
            闭包必须走真依赖图。ruoyi 主库 jar+runtime 传递闭包平铺进
-           target/payload/ruoyi-app-<ver>/,再由 antrun zip 成单文件进 target/classes/payload/。
+           target/payload/ruoyi-app-<ruoyi.version>/,再由 antrun zip 成单文件进 target/classes/payload/。
            增量(非 clean)构建不清 target:载荷残留旧版本时运行期以版本门 fail-closed 显形,
-           发版一律 clean install。公仓无同版本 ruoyi=嵌套解析红、构建失败
-           (发车序:ruoyi 先发、桥接后发)。 -->
+           发版一律 clean install。公仓无 ruoyi.version 对应版本的 ruoyi=嵌套解析红、构建失败
+           (抬 ruoyi.version 之前先发该版本 ruoyi)。 -->
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
@@ -122,8 +127,8 @@
                 <argument>-B</argument>
                 <argument>-f</argument>
                 <argument>${project.basedir}/src/build/payload-resolver.xml</argument>
-                <argument>-Dpayload.version=${project.version}</argument>
-                <argument>-Dpayload.out=${project.build.directory}/payload/ruoyi-app-${project.version}</argument>
+                <argument>-Dpayload.version=${ruoyi.version}</argument>
+                <argument>-Dpayload.out=${project.build.directory}/payload/ruoyi-app-${ruoyi.version}</argument>
                 <argument>generate-resources</argument>
               </arguments>
             </configuration>
@@ -147,8 +152,8 @@
             </goals>
             <configuration>
               <target>
-                <zip destfile="${project.build.outputDirectory}/payload/ruoyi-app-${project.version}.zip"
-                     basedir="${project.build.directory}/payload/ruoyi-app-${project.version}"
+                <zip destfile="${project.build.outputDirectory}/payload/ruoyi-app-${ruoyi.version}.zip"
+                     basedir="${project.build.directory}/payload/ruoyi-app-${ruoyi.version}"
                      compress="false" />
               </target>
             </configuration>
