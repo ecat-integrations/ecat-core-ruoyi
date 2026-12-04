@@ -10,6 +10,13 @@
   <artifactId>integration-ecat-core-ruoyi</artifactId>
   <version>4.1.0</version>
   <name>integration-ecat-core-ruoyi</name>
+  <properties>
+    <!-- 嵌套调起 payload-resolver 所用的 mvn 可执行文件(取 ${maven.home} 下与当前构建同一份 Maven,
+         不依赖 PATH)。Maven 发行版 bin/ 里 mvn 是 sh 脚本、mvn.cmd 才是 Windows 批处理,
+         CreateProcess 跑不了无扩展名的脚本(error=193 不是有效的 Win32 应用程序),故 Windows
+         由文末 windows profile 覆盖成 mvn.cmd;mvnd 内嵌 Maven 的 bin/ 同样成对,两种来源都成立。 -->
+    <payload.mvn>${maven.home}/bin/mvn</payload.mvn>
+  </properties>
   <dependencies>
     <dependency>
       <groupId>com.ecat</groupId>
@@ -110,7 +117,7 @@
               <goal>exec</goal>
             </goals>
             <configuration>
-              <executable>${maven.home}/bin/mvn</executable>
+              <executable>${payload.mvn}</executable>
               <arguments>
                 <argument>-B</argument>
                 <argument>-f</argument>
@@ -158,4 +165,19 @@
       <comments>This integration is part of ECAT Project and licensed under Apache 2.0</comments>
     </license>
   </licenses>
+  <profiles>
+    <!-- Windows:嵌套 mvn 改用同目录的 mvn.cmd(缘由见 properties 内 payload.mvn 注释);
+         按 Maven 内建 os family 探测,不依赖环境变量 -->
+    <profile>
+      <id>windows</id>
+      <activation>
+        <os>
+          <family>Windows</family>
+        </os>
+      </activation>
+      <properties>
+        <payload.mvn>${maven.home}/bin/mvn.cmd</payload.mvn>
+      </properties>
+    </profile>
+  </profiles>
 </project>
